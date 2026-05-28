@@ -65,8 +65,10 @@ jobs:
             # The ambient `gradle` on ubuntu-latest is Gradle 9 (Groovy 4),
             # which can't compile Flutter's flutter.groovy if it evaluates
             # android/settings.gradle. Generate the wrapper in an isolated
-            # temp project (no settings.gradle), then copy the jar over.
+            # temp project (minimal settings.gradle so Gradle 9 treats it
+            # as a build root), then copy the wrapper artifacts over.
             BOOT_DIR="$(mktemp -d)"
+            echo "rootProject.name = 'wrapper-bootstrap'" > "$BOOT_DIR/settings.gradle"
             ( cd "$BOOT_DIR" && gradle wrapper --gradle-version 8.7 --distribution-type bin )
             mkdir -p android/gradle/wrapper
             cp "$BOOT_DIR/gradle/wrapper/gradle-wrapper.jar"        android/gradle/wrapper/gradle-wrapper.jar
