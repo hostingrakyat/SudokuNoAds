@@ -184,6 +184,7 @@ class _GameScreenState extends State<GameScreen> {
     bool newBest = false;
     if (!_gaveUp) {
       newBest = await DatabaseService.instance.recordScore(widget.level, _seconds);
+      await SettingsService.instance.markSolved(widget.level);
       LeaderboardService.instance.postScore(
         level: widget.level,
         timeSeconds: _seconds,
@@ -505,7 +506,7 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ),
             ),
-            const CreditsBar(),
+            const CreditsBar(onGradient: false),
           ],
         ),
       ),

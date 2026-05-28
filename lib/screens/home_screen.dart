@@ -1,12 +1,11 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../l10n/strings.dart';
-import '../services/database_service.dart';
+import '../services/puzzle_generator.dart';
 import '../services/settings_service.dart';
+import '../widgets/app_background.dart';
 import '../widgets/credits_bar.dart';
+import 'custom_screen.dart';
 import 'game_screen.dart';
 import 'settings_screen.dart';
 
@@ -18,241 +17,219 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late TextEditingController _levelCtrl;
-  int _level = 1;
-  Map<int, int> _bestTimes = {};
-  List<int> _recent = const [];
-  int? _continueLevel;
+  int? _savedLevel;
+  int _nextNewLevel = 1;
 
   @override
   void initState() {
     super.initState();
-    final s = SettingsService.instance;
-    _level = s.lastLevel.clamp(1, 9999999);
-    _levelCtrl = TextEditingController(text: '$_level');
-    _continueLevel = s.lastUnfinishedLevel;
-    _recent = s.recentLevels;
-    _refreshBestTimes();
+    _refresh();
   }
 
-  Future<void> _refreshBestTimes() async {
+  void _refresh() {
     final s = SettingsService.instance;
-    _recent = s.recentLevels;
-    _continueLevel = s.lastUnfinishedLevel;
-    final times = await DatabaseService.instance.getBestTimesForLevels(_recent);
-    if (!mounted) return;
     setState(() {
-      _bestTimes = times;
+      _savedLevel = s.lastUnfinishedLevel;
+      _nextNewLevel = s.highestSolvedLevel + 1;
     });
   }
 
-  @override
-  void dispose() {
-    _levelCtrl.dispose();
-    super.dispose();
-  }
-
-  void _setLevel(int v) {
-    final clamped = v < 1 ? 1 : v;
-    setState(() {
-      _level = clamped;
-      _levelCtrl.text = '$clamped';
-      _levelCtrl.selection = TextSelection.collapsed(offset: _levelCtrl.text.length);
-    });
-  }
-
-  Future<void> _playLevel(int level) async {
+  Future<void> _play(int level) async {
     await SettingsService.instance.setLastLevel(level);
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => GameScreen(level: level)),
     );
-    await _refreshBestTimes();
-  }
-
-  String _formatSeconds(int s) {
-    final mm = (s ~/ 60).toString().padLeft(2, '0');
-    final ss = (s % 60).toString().padLeft(2, '0');
-    return '$mm:$ss';
+    _refresh();
   }
 
   String _sizeLabel(int level) {
-    if (level < 50) return '4×4';
-    if (level < 500) return '9×9';
-    return '16×16';
+    final s = PuzzleGenerator.gridSizeForLevel(level);
+    return '$s×$s';
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings(SettingsService.instance.lang);
-    final theme = Theme.of(context);
+    final hasSaved = _savedLevel != null;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(strings.appTitle),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-              if (mounted) setState(() {});
-            },
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_continueLevel != null) ...[
-                    Card(
-                      color: theme.colorScheme.primaryContainer,
-                      child: ListTile(
-                        leading: Icon(Icons.play_circle_fill,
-                            color: theme.colorScheme.onPrimaryContainer),
-                        title: Text('${strings.continueBtn} · ${strings.level} $_continueLevel',
-                            style: TextStyle(color: theme.colorScheme.onPrimaryContainer)),
-                        subtitle: Text(_sizeLabel(_continueLevel!),
-                            style: TextStyle(color: theme.colorScheme.onPrimaryContainer)),
-                        trailing: Icon(Icons.chevron_right,
-                            color: theme.colorScheme.onPrimaryContainer),
-                        onTap: () => _playLevel(_continueLevel!),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(strings.jumpTo, style: theme.textTheme.titleMedium),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              IconButton.filledTonal(
-                                onPressed: () => _setLevel(_level - 1),
-                                icon: const Icon(Icons.remove),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: TextField(
-                                  controller: _levelCtrl,
-                                  textAlign: TextAlign.center,
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                  onChanged: (s) {
-                                    final v = int.tryParse(s) ?? 1;
-                                    _level = v < 1 ? 1 : v;
-                                  },
-                                  onSubmitted: (s) {
-                                    final v = int.tryParse(s) ?? 1;
-                                    _setLevel(v);
-                                  },
-                                  decoration: InputDecoration(
-                                    labelText: strings.levelPicker,
-                                    border: const OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton.filledTonal(
-                                onPressed: () => _setLevel(_level + 1),
-                                icon: const Icon(Icons.add),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              for (final p in const [10, 50, 100, 500, 1000])
-                                ActionChip(
-                                  label: Text('$p'),
-                                  onPressed: () => _setLevel(p),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.icon(
-                                  onPressed: () => _playLevel(_level),
-                                  icon: const Icon(Icons.play_arrow),
-                                  label: Text('${strings.start} · ${_sizeLabel(_level)}'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              FilledButton.tonalIcon(
-                                onPressed: () {
-                                  final highest = SettingsService.instance.highestSeenLevel;
-                                  final upper = max(50, highest + 50);
-                                  final r = Random().nextInt(upper) + 1;
-                                  _setLevel(r);
-                                  _playLevel(r);
-                                },
-                                icon: const Icon(Icons.casino),
-                                label: Text(strings.randomLevel),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(strings.recent, style: theme.textTheme.titleMedium),
-                          const SizedBox(height: 8),
-                          if (_recent.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(strings.noRecent,
-                                  style: theme.textTheme.bodyMedium),
-                            )
-                          else
-                            ..._recent.map((lv) {
-                              final best = _bestTimes[lv];
-                              return ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: CircleAvatar(
-                                  backgroundColor: theme.colorScheme.secondaryContainer,
-                                  child: Text('$lv',
-                                      style: TextStyle(
-                                          color: theme.colorScheme.onSecondaryContainer,
-                                          fontSize: 12)),
-                                ),
-                                title: Text('${strings.level} $lv · ${_sizeLabel(lv)}'),
-                                subtitle: best == null
-                                    ? Text(strings.noBest)
-                                    : Text('${strings.bestTimes}: ${_formatSeconds(best)}'),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: () => _playLevel(lv),
-                              );
-                            }),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+    return AppBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.settings, color: Colors.white),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                );
+                if (mounted) _refresh();
+              },
             ),
-            const CreditsBar(),
           ],
+        ),
+        extendBodyBehindAppBar: true,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 8),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.16),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                                color: Colors.white.withOpacity(0.24)),
+                          ),
+                          child: const Icon(Icons.grid_on,
+                              color: Colors.white, size: 44),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        strings.appTitle,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        strings.tagline,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.85),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const Spacer(),
+                      _ActionCard(
+                        icon: Icons.play_arrow_rounded,
+                        title: strings.newGame,
+                        subtitle:
+                            '${strings.newGameSub}\n${strings.level} $_nextNewLevel · ${_sizeLabel(_nextNewLevel)}',
+                        onTap: () => _play(_nextNewLevel),
+                      ),
+                      const SizedBox(height: 14),
+                      _ActionCard(
+                        icon: Icons.history_rounded,
+                        title: strings.continueGame,
+                        subtitle: hasSaved
+                            ? '${strings.continueSub}\n${strings.level} $_savedLevel · ${_sizeLabel(_savedLevel!)}'
+                            : strings.noSaved,
+                        onTap: hasSaved ? () => _play(_savedLevel!) : null,
+                      ),
+                      const SizedBox(height: 14),
+                      _ActionCard(
+                        icon: Icons.tune_rounded,
+                        title: strings.custom,
+                        subtitle: strings.customSub,
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const CustomScreen()),
+                          );
+                          if (mounted) _refresh();
+                        },
+                      ),
+                      const Spacer(flex: 2),
+                    ],
+                  ),
+                ),
+              ),
+              const CreditsBar(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+  const _ActionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = onTap == null;
+    return Opacity(
+      opacity: disabled ? 0.55 : 1,
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        elevation: 0,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+            child: Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: AppBackground.accentBlue.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon,
+                      color: AppBackground.accentBlue, size: 30),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: AppBackground.accentBlue,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppBackground.accentBlue.withOpacity(0.75),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right,
+                    color: AppBackground.accentBlue.withOpacity(0.7)),
+              ],
+            ),
+          ),
         ),
       ),
     );

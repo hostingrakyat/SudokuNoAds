@@ -22,6 +22,7 @@ class SettingsService {
   static const _kLastLevel = 'last_level';
   static const _kLastUnfinished = 'last_unfinished_level';
   static const _kHighestSeen = 'highest_seen_level';
+  static const _kHighestSolved = 'highest_solved_level';
   static const _kRecent = 'recent_levels';
 
   AppLang get lang {
@@ -58,6 +59,14 @@ class SettingsService {
   int get highestSeenLevel => _prefs.getInt(_kHighestSeen) ?? 1;
   Future<void> setHighestSeenLevel(int v) async {
     if (v > highestSeenLevel) await _prefs.setInt(_kHighestSeen, v);
+  }
+
+  /// 0 means the player hasn't solved any level yet.
+  int get highestSolvedLevel => _prefs.getInt(_kHighestSolved) ?? 0;
+  Future<void> markSolved(int level) async {
+    if (level > highestSolvedLevel) {
+      await _prefs.setInt(_kHighestSolved, level);
+    }
   }
 
   List<int> get recentLevels {
