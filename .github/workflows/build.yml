@@ -1,4 +1,4 @@
-name: Build APK + AAB
+name: Build debug APK
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build release APK + AAB
+    name: Build debug-signed APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -47,7 +47,7 @@ jobs:
       - name: Flutter doctor
         run: flutter doctor -v
 
-      - name: Bootstrap Gradle wrapper
+      - name: Bootstrap Gradle wrapper (Gradle 8.7)
         run: |
           set -euxo pipefail
           FLUTTER_BIN="$(which flutter)"
@@ -58,73 +58,43 @@ jobs:
           flutter.sdk=${FLUTTER_ROOT}
           flutter.versionName=1.0.0
           flutter.versionCode=1
-          flutter.buildMode=release
+          flutter.buildMode=debug
           EOF
+
           if [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
-            cd android
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
-            chmod +x gradlew
+            # The ambient `gradle` on ubuntu-latest is Gradle 9 (Groovy 4),
+            # which can't compile Flutter's flutter.groovy if it evaluates
+            # android/settings.gradle. Generate the wrapper in an isolated
+            # temp project (no settings.gradle), then copy the jar over.
+            BOOT_DIR="$(mktemp -d)"
+            ( cd "$BOOT_DIR" && gradle wrapper --gradle-version 8.7 --distribution-type bin )
+            mkdir -p android/gradle/wrapper
+            cp "$BOOT_DIR/gradle/wrapper/gradle-wrapper.jar"        android/gradle/wrapper/gradle-wrapper.jar
+            cp "$BOOT_DIR/gradle/wrapper/gradle-wrapper.properties" android/gradle/wrapper/gradle-wrapper.properties
+            cp "$BOOT_DIR/gradlew"                                  android/gradlew
+            cp "$BOOT_DIR/gradlew.bat"                              android/gradlew.bat
+            chmod +x android/gradlew
+            rm -rf "$BOOT_DIR"
           fi
-          ls -la android/gradle/wrapper
+          ls -la android/gradle/wrapper android/gradlew
 
       - name: Pub get
         run: flutter pub get
 
-      - name: Decode signing keystore (if present)
-        id: keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      - name: Build APK (debug)
+        run: flutter build apk --debug
+
+      - name: Rename artifact
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ] && [ -n "$STORE_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-key.jks
-            cat > android/key.properties <<EOF
-          storeFile=upload-key.jks
-          storePassword=$STORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Release will be signed with upload-key.jks"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No keystore secrets — falling back to debug signing"
-          fi
-
-      - name: Build APK
-        run: flutter build apk --release
-
-      - name: Build AAB
-        run: flutter build appbundle --release
-
-      - name: Rename artifacts
-        run: |
+          set -euxo pipefail
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk dist/SudokuNoAds-release.apk
-          cp build/app/outputs/bundle/release/app-release.aab dist/SudokuNoAds-release.aab
+          cp build/app/outputs/flutter-apk/app-debug.apk dist/SudokuNoAds-debug.apk
           ls -lh dist
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SudokuNoAds-APK
-          path: dist/SudokuNoAds-release.apk
+          name: SudokuNoAds-debug-APK
+          path: dist/SudokuNoAds-debug.apk
           if-no-files-found: error
-
-      - name: Upload AAB artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SudokuNoAds-AAB
-          path: dist/SudokuNoAds-release.aab
-          if-no-files-found: error
-
-      - name: Create GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/SudokuNoAds-release.apk
-            dist/SudokuNoAds-release.aab
-          generate_release_notes: true
+          retention-days: 90
